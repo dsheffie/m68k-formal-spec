@@ -4,6 +4,10 @@ Input: `nqthm/mc20-1.events` from the Nqthm-1992 examples (`examples/yu/`), Boye
 and Yu's formal specification of about 80% of the MC68020 user-mode instructions
 (public domain; TR-92-04). 573 `defn`s, ending in `stepi`.
 
+For how the 1992 model worked, why this project uses SMT instead, and how
+the same semantics carry over to a different modelling approach, see
+[BACKGROUND.md](BACKGROUND.md).
+
 ## How it works
 
 `lift/nqthm.py` reads the event file and runs the definitions directly in Python.
