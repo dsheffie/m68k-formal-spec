@@ -9,6 +9,89 @@ Two modes share one evaluator:
               recursion runs over data bits (logand, setn, the memory trees)
               are replaced by native bit-vector versions; everything else,
               including every instruction's semantics, is Yu's text.
+
+Theory of operation
+===================
+
+This module is a small Lisp interpreter: enough of Nqthm's logic to run
+the 573 defns in mc20-1.events unchanged. Nqthm is an easy Lisp to
+implement:
+
+  - first-order: no lambda and no functional values, so a call is "look
+    up the defn, bind the parameters, evaluate the body"; no closures.
+  - no mutation (no setq, no destructive list operations): a machine
+    state goes in and a new one comes out, so there are no side effects.
+  - no macros: the only special forms are if, let, quote, and, or.
+  - total functions: (car 5) is 0, (difference 3 5) is 0, (quotient x 0)
+    is 0, (remainder x 0) is x, so the interpreter has no error cases.
+
+1. Reader (Cons, read_events)
+   Data is cons pairs: (a b c) is Cons(a, Cons(b, Cons(c, "nil"))).
+   read_events strips comments, tokenizes, builds nested Python lists
+   from the parentheses and keeps each (defn name (params) body) as
+   defs[name] = (params, body). The last definition is stepi, which
+   executes one instruction.
+
+2. Values
+     natural number          int >= 0
+     negative integer        int < 0  ((minus 0) folds into 0)
+     t / f                   True / False
+     symbols (nil included)  str
+     pairs                   Cons
+     symbolic number         smt.SNum (bit-vector term, width, signed flag)
+     symbolic bool / symbol  smt.SBool / smt.SSym
+     symbolic memory         smt.SMem (a byte array)
+   An SNum's width is only how many bits that term needs: the Nqthm
+   number it stands for is unbounded.
+
+3. Evaluator (Interp.ev, Interp.call)
+   ev handles the special forms; anything else is a call, which call()
+   resolves in order:
+     a. an override (Interp.over, symbolic mode only; see 5),
+     b. a builtin (BUILTINS),
+     c. c[ad]+r (cadr, cddr, caddr, ...), expanded letter by letter into
+        car / cdr,
+     d. the defn: bind the parameters and evaluate the body.
+   The key to symbolic execution is if. A concrete True / False condition
+   runs one branch. A symbolic SBool runs both, and merge(c, a, b)
+   combines the results: cons trees field by field, memories as a memory
+   ite, numbers / booleans / symbols as an ite term. The evaluator never
+   forks paths, so one run of stepi gives one formula per output.
+
+4. Primitives (car, cdr, fix, plus, lessp, equal, ...)
+   These follow Nqthm's total semantics: car / cdr of a non-pair is 0,
+   fix maps a non-natural to 0, difference stops at 0, equal is
+   structural. Each has a fast path for Python ints and otherwise builds
+   the matching smt.n_* term (n_add, n_lt, ...).
+
+5. Symbolic overrides (install_symbolic_overrides)
+   A few of Yu's definitions recurse over the value of the data, one bit
+   or one tree level at a time; run on symbolic data they produce huge
+   terms or never finish. In symbolic mode they are replaced:
+     head, tail          low n bits, shift right
+     logand, logor,      one bvand / bvor / bvxor, one bit insert
+     logeor, setn
+     itimes, iquotient,  Yu's sign-magnitude multiply / divide (multiply
+     iremainder          or divide the magnitudes, fix the sign after)
+                         as one two's-complement bvmul / bvsdiv / bvsrem.
+                         Concrete arguments fall back to Yu's definition;
+                         `lift.py check N SEED muldiv` checks the
+                         overrides against the originals.
+     byte-read/-write,   Yu's binary-tree memory with protection maps
+     *-readp, *-writep   becomes an SMT byte array over a concrete
+                         overlay holding the instruction's bytes. Every
+                         address is readable and writable data; the
+                         protection maps are not modelled.
+   Everything else runs as Yu wrote it: decode, effective addresses, the
+   flags, every instruction's semantics. It is Boyer and Yu's text that
+   runs, not a hand translation of it.
+
+How it is used
+   lift.py builds a symbolic state (registers, CCR and memory as SMT
+   variables; the opword and extension words in the overlay), calls
+   stepi, and writes the resulting formulas as .smt2; pla/prove_pla
+   compares them with a uisa flow. `lift.py check` runs both modes on the
+   same random instructions and compares the results.
 """
 
 import re
