@@ -21,7 +21,11 @@ Nothing is translated by hand. It works in two modes:
 
 Only the functions whose recursion runs over data bits are replaced with
 native bit-vector versions: `head`, `tail`, `logand`, `logor`, `logeor`,
-`setn`, and the byte-level memory access. Every instruction's semantics, the
+`setn`, and the byte-level memory access. So are the signed multiply and
+divide (`itimes`, `iquotient`, `iremainder`): Yu builds them sign-magnitude,
+which z3 handles badly, and the lift uses one two's-complement `bvmul` /
+`bvsdiv` / `bvsrem` instead. `lift.py check N SEED muldiv` checks those three
+against the unmodified definitions. Every instruction's semantics, the
 effective-address calculation and the flag functions are Yu's text.
 
 `lift/smt.py` holds hash-consed SMT-LIB terms with constant folding, a Python
@@ -69,3 +73,10 @@ About 6,000 random instructions lifted and checked against the spec run
 concretely, with no disagreements; z3 reads the printed SMT-LIB as the
 evaluator does. `make check` reruns a sample. Needs Python 3 and the `z3`
 binary on PATH.
+
+## Proving the 68k core's flows
+
+`pla/` proves the 68k core's micro-op flows against this lift, one
+instruction at a time (`pla/README.md`). [EXAMPLES.md](EXAMPLES.md) walks
+through two bugs the proofs found (UNLK A7, and JSR through A7) and shows
+what a passing proof looks like, with and without the multiply abstracted.

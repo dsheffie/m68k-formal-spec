@@ -119,7 +119,25 @@ _BIN = {
     "bvxor": lambda a, b, w: a ^ b,
     "bvshl": lambda a, b, w: a << b if b < w else 0,
     "bvlshr": lambda a, b, w: a >> b if b < w else 0,
+    "bvsdiv": lambda a, b, w: _sdiv(_signed(a, w), _signed(b, w)),
+    "bvsrem": lambda a, b, w: _srem(_signed(a, w), _signed(b, w)),
 }
+
+
+def _sdiv(a, b):
+    """SMT-LIB bvsdiv on integers: truncating; a zero divisor gives -1 or 1."""
+    if b == 0:
+        return -1 if a >= 0 else 1
+    q = abs(a) // abs(b)
+    return q if (a < 0) == (b < 0) else -q
+
+
+def _srem(a, b):
+    """SMT-LIB bvsrem: the dividend's sign; a zero divisor gives a."""
+    if b == 0:
+        return a
+    r = abs(a) % abs(b)
+    return -r if a < 0 else r
 
 
 def binop(op, a, b):

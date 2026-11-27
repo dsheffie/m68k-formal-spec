@@ -140,13 +140,13 @@ def rand_ea(rnd, size_words):
     return (mode << 3) | reg, ext
 
 
-def rand_insn(rnd):
+def rand_insn(rnd, kinds=None):
     """An opword drawn mostly from the integer user-mode groups the spec covers."""
     sz = rnd.randrange(3)                     # 00 b, 01 w, 10 l
     szw = 2 if sz == 2 else 1
     ea, ext = rand_ea(rnd, szw)
     dn = rnd.randrange(8)
-    kind = rnd.randrange(14)
+    kind = rnd.choice(kinds) if kinds else rnd.randrange(14)
     if kind == 0:                            # ADD/SUB/AND/OR <ea>,Dn  and Dn,<ea>
         base = rnd.choice([0xD000, 0x9000, 0xC000, 0x8000, 0xB000])
         dirbit = rnd.randrange(2) << 8
@@ -204,12 +204,12 @@ def rand_insn(rnd):
     return [base | (dn << 9) | (sz << 6) | (rnd.randrange(2) << 3) | rnd.randrange(8)]
 
 
-def check(n, seed):
+def check(n, seed, kinds=None):
     rnd = random.Random(seed)
     stats = {"ok": 0, "lift_error": 0, "same_halt": 0}
     bad = 0
     for i in range(n):
-        words = rand_insn(rnd)
+        words = rand_insn(rnd, kinds)
         regs = [rnd.choice([rnd.randrange(1 << 32), rnd.randrange(16), (1 << 32) - 1 - rnd.randrange(16),
                             0x7FFFFFFF, 0x80000000, 0x10000 + rnd.randrange(1 << 12)]) for _ in range(16)]
         ccr = rnd.randrange(32)
@@ -281,4 +281,6 @@ if __name__ == "__main__":
     else:
         n = int(sys.argv[2]) if len(sys.argv) > 2 else 200
         seed = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-        sys.exit(1 if check(n, seed) else 0)
+        # "muldiv": only MULU/MULS/DIVU/DIVS .W (validates the itimes override)
+        kinds = [8] if len(sys.argv) > 4 and sys.argv[4] == "muldiv" else None
+        sys.exit(1 if check(n, seed, kinds) else 0)

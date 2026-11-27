@@ -444,6 +444,46 @@ def install_symbolic_overrides(I):
     o["logeor"] = logop("bvxor", lambda a, b: a ^ b)
     o["setn"] = setn
 
+    # itimes: Yu's sign-magnitude product (four magnitude products picked by
+    # the operands' signs) replaced by one two's-complement multiply. Exact:
+    # a wx-bit by wy-bit signed product fits in wx+wy bits. Validated against
+    # the unmodified definition by `lift.py check N SEED muldiv`.
+    def itimes(x, y):
+        if not (is_num(x) and is_num(y)) or isinstance(x, bool) or isinstance(y, bool):
+            params, body = I.defs["itimes"]
+            return I.ev(body, dict(zip(params, [x, y])))
+        if isinstance(x, int) and isinstance(y, int):
+            return x * y
+        w = smt._need(x, True) + smt._need(y, True)
+        if w > smt.WMAX:
+            raise OverflowError("itimes width %d" % w)
+        return smt._num(smt.binop("bvmul", smt.term(x, w, True), smt.term(y, w, True)), w, True)
+
+    o["itimes"] = itimes
+
+    # iquotient / iremainder: Yu's sign-magnitude division (truncating, the
+    # remainder takes the dividend's sign) as one bvsdiv / bvsrem, which round
+    # the same way. A zero divisor gives Nqthm's 0 quotient and x remainder.
+    # One extra bit holds the -2^(w-1) / -1 quotient. Validated by
+    # `lift.py check N SEED muldiv`.
+    def idivop(name, op):
+        def f(x, y):
+            if not (is_num(x) and is_num(y)) or isinstance(x, bool) or isinstance(y, bool) \
+                    or (isinstance(x, int) and isinstance(y, int)):
+                params, body = I.defs[name]
+                return I.ev(body, dict(zip(params, [x, y])))
+            w = max(smt._need(x, True), smt._need(y, True)) + 1
+            if w > smt.WMAX:
+                raise OverflowError("%s width %d" % (name, w))
+            a, b = smt.term(x, w, True), smt.term(y, w, True)
+            z = smt.const(0, w)
+            dz = z if op == "bvsdiv" else a
+            return smt._num(smt.ite(smt.cmp("=", b, z), dz, smt.binop(op, a, b)), w, True)
+        return f
+
+    o["iquotient"] = idivop("iquotient", "bvsdiv")
+    o["iremainder"] = idivop("iremainder", "bvsrem")
+
     # memory: a byte array (smt.SMem) over a concrete code overlay; all
     # addresses are readable and writable data, code is fetched from the
     # overlay. The protection maps of the original are not modelled.
