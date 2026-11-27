@@ -500,7 +500,10 @@ int main(int argc, char **argv) {
       // terms agree with it
       z3::model md0 = s.get_model();
       z3::expr orig = g.second && ok_status && ccr.extract(7, 5) == ZC().bv_val(0, 3) && pinned;
-      if (!md0.eval(orig, true).is_true()) { if (verbose) std::cerr << "spurious under abstraction: " << g.first << "\n"; else r = z3::unknown; }
+      if (!md0.eval(orig, true).is_true()) {
+        if (verbose) std::cerr << "spurious under abstraction: " << g.first << "\n";
+        r = z3::unknown;
+      }
     }
     if (r == z3::sat) {
       z3::model md = s.get_model();

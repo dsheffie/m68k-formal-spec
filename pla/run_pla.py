@@ -45,7 +45,12 @@ def main():
     if os.path.exists(a.out):
         for l in open(a.out):
             done.add(tuple(json.loads(l)["w"]))
-    todo = [w for w in insns if tuple("%04x" % x for x in w) not in done]
+    todo, seen = [], set(done)
+    for w in insns:  # the generators can repeat an instruction; prove it once
+        k = tuple("%04x" % x for x in w)
+        if k not in seen:
+            seen.add(k)
+            todo.append(w)
     print("%d to prove (%d done)" % (len(todo), len(done)), flush=True)
     with open(a.out, "a") as out, ThreadPoolExecutor(a.j) as ex:
         futs = [ex.submit(one, w, a.timeout) for w in todo]
