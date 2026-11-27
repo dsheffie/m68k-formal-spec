@@ -1,8 +1,8 @@
 # The 68k PLA flows against the lifted MC68020 spec
 
 The 68k front end (`m68k`, `gen_pla68k.py`) expands most opwords into a PLA
-flow: a few uisa uops. This directory has z3 prove, one instruction at a
-time, that the flow does what Yu's MC68020 spec (`../lift`) does. The proof
+flow: a few uisa uops. This directory proves, one instruction at a time,
+that the flow does what Yu's MC68020 spec (`../lift`) does. The proof
 covers every value of d0-d7, a0-a7, the CCR and memory, for the given
 extension words.
 
@@ -25,6 +25,15 @@ extension words.
   X N Z V C, and memory. Memory is compared by one free address outside the
   code overlay. Both sides read the instruction's own bytes from the overlay
   first, as the lift does. The input CCR's bits 7:5 are 0.
+- **The solvers:** z3's API builds every term (the lift is read with z3's
+  SMT-LIB parser, the flow is executed into z3 terms, the abstraction lemmas
+  below are z3 checks). Each query is then decided by Bitwuzla, in-process
+  through its C++ parser on the query's SMT-LIB text. On these queries
+  Bitwuzla is much faster than z3 (DIVS.W `#imm` 4-7 s against 33-220 s;
+  MULS.W with no abstraction 70 s, where z3 gives up after 10 minutes).
+  Bitwuzla answers sat or unsat only, so a counterexample's model comes from
+  z3. `PROVE_SOLVER=z3` decides with z3 instead; `PROVE_DUMP=DIR` writes each
+  query to `DIR/<output>.smt2` for running other solvers.
 - **Halts:** a uisa guest op's trap (a zero divide) must happen exactly
   where the spec halts with `trap-exception`. Inputs where the spec halts
   for any other reason (`divu-overflow`, `divs-overflow`: the spec leaves
@@ -33,9 +42,10 @@ extension words.
 
 ## Multiply and divide
 
-z3 cannot prove two different multiplier (or divider) circuits equal in
-useful time: the six MULU/MULS.W fast-path instructions ran out an hour each.
-The multiplier is not where a flow goes wrong, so the proofs abstract it:
+Proving two different multiplier (or divider) circuits equal is hard for
+any bit-blasting solver: z3 ran out an hour on each of the six MULU/MULS.W
+fast-path instructions, and Bitwuzla takes about a minute on one. The
+multiplier is not where a flow goes wrong, so the proofs abstract it:
 
 - **The lift** (`../lift/nqthm.py`, symbolic overrides): Yu's `itimes`,
   `iquotient` and `iremainder` build a sign-magnitude result (several
@@ -49,17 +59,19 @@ The multiplier is not where a flow goes wrong, so the proofs abstract it:
   32-bit divisor becomes `div32_k{s,u}` / `rem32_k{s,u}`, with SMT-LIB's zero
   divisor result written out. Each operand's extension is first proved as a
   lemma, so the replacement is exact; multiplies and divides by a constant are
-  left bit-level. z3 then proves everything around the multiplier: operand
+  left bit-level. The solver then proves everything around the multiplier: operand
   selection, extension, which half lands where, the flags, writeback.
 - A counterexample under the abstraction is reported only if the original
-  terms agree with its model; otherwise it is a `TIMEOUT`.
+  terms agree with its model. Otherwise that output is decided again
+  bit-level, without the abstraction (with `PROVE_SOLVER=z3` it is a
+  `TIMEOUT` instead).
 - A result that used the abstraction says `abstracted: <functions>`: that
   instruction's product or quotient was not checked bit-level.
   `PROVE_NO_ABSTRACT=1` turns the pass off.
 
 The user state is SR = 0 (user, interrupt level 0), the pc is the lift's
-`CODE` (0x00F01000), and z3 has a 60 s timeout per query (`PROVE_TIMEOUT_MS`; `run_pla.py` passes
-30 s).
+`CODE` (0x00F01000), and each query has a 60 s limit (`PROVE_TIMEOUT_MS`;
+`run_pla.py` passes 30 s).
 
 ## Results
 
@@ -90,6 +102,7 @@ Sets of instructions:
 
 The generators find the uisa checkout and the front end's opword map through
 `UISA_DIR` and `PLA_FMAP` (`paths.py`; the defaults are the sibling checkouts
-`../../uisa` and `../../m68k`). The Makefile takes `UISA` and `Z3`.
+`../../uisa` and `../../m68k`). The Makefile takes `UISA`, `Z3` and `BZLA` (the z3 and Bitwuzla install
+prefixes; both default to `/opt/homebrew`).
 
 See [../EXAMPLES.md](../EXAMPLES.md) for worked examples.

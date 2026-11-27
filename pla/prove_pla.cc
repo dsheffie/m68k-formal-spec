@@ -23,6 +23,8 @@
 #include <vector>
 
 #include <set>
+#include <bitwuzla/cpp/bitwuzla.h>
+#include <bitwuzla/cpp/parser.h>
 #include "uisa_symsem.h"
 #include "uisa_machine.h"
 
@@ -33,6 +35,22 @@ using usym::Sym;
 static z3::context &ZC() { return usym::ctx(); }
 static const uint32_t CODE = 0x00F01000;
 static bool verbose = false;
+
+// Bitwuzla on one query: the z3 solver's assertions as SMT-LIB text, parsed
+// in-process. z3 builds every term; Bitwuzla decides (it is much faster on the
+// bit-level multiplies and divides). Bitwuzla gives sat / unsat only: a model
+// for a counterexample comes from z3.
+static z3::check_result bzla_check(const std::string &assertions_smt2, unsigned ms) {
+  bitwuzla::TermManager tm;
+  bitwuzla::Options o;
+  o.set(bitwuzla::Option::TIME_LIMIT_PER, (uint64_t)ms);
+  std::ostringstream sink;
+  bitwuzla::parser::Parser p(tm, o, "smt2", &sink);
+  std::istringstream in("(set-logic QF_AUFBV)\n" + assertions_smt2);
+  p.parse("<string>", in, true);  // parse only: the check below is ours
+  bitwuzla::Result r = p.bitwuzla()->check_sat();
+  return r == bitwuzla::Result::UNSAT ? z3::unsat : r == bitwuzla::Result::SAT ? z3::sat : z3::unknown;
+}
 
 [[noreturn]] static void finish(int code, const std::string &what) {
   static const char *const tag[5] = {"PROVED", "CEX", "NOTCMP", "UNHANDLED", "TIMEOUT"};
@@ -415,15 +433,36 @@ int main(int argc, char **argv) {
     return w > 32 ? e.extract(31, 0) : (w < 32 ? z3::zext(e, 32 - w) : e);
   };
 
-  z3::solver s(ZC());
+  // s: the query as decided (multiplies / divides abstracted); sr: the same
+  // assertions without the abstraction, kept only to re-check a counterexample
+  // the abstraction may have made up. Bitwuzla decides both unless
+  // PROVE_SOLVER=z3; z3 then only builds terms and supplies models.
+  z3::solver s(ZC()), sr(ZC());
+  const char *tms = getenv("PROVE_TIMEOUT_MS");
+  const unsigned timeout_ms = tms ? atoi(tms) : 60000;
+  const bool use_bzla = !(getenv("PROVE_SOLVER") && !strcmp(getenv("PROVE_SOLVER"), "z3"));
   {
     z3::params p(ZC());
-    const char *t = getenv("PROVE_TIMEOUT_MS");
-    p.set("timeout", (unsigned)(t ? atoi(t) : 60000));
+    p.set("timeout", timeout_ms);
     s.set(p);
   }
+  // check s. need_model: on sat, also have z3 find the model (for -v and the
+  // abstraction check); has_model says whether it did
+  bool has_model = false;
+  auto check = [&](bool need_model) -> z3::check_result {
+    has_model = false;
+    if (!use_bzla) {
+      z3::check_result r = s.check();
+      has_model = r == z3::sat;
+      return r;
+    }
+    z3::check_result r = bzla_check(s.to_smt2(), timeout_ms);
+    if (r == z3::sat && need_model) has_model = s.check() == z3::sat;
+    return r;
+  };
   // the inputs: a 68k CCR has no bits above X
   s.add(ccr.extract(7, 5) == ZC().bv_val(0, 3));
+  sr.add(ccr.extract(7, 5) == ZC().bv_val(0, 3));
   z3::expr pinned = ZC().bool_val(true);
   for (auto &pn : pins) {
     if (pn.first == "ccr") pinned = pinned && ccr == ZC().bv_val(pn.second, 8);
@@ -435,6 +474,7 @@ int main(int argc, char **argv) {
     } else pinned = pinned && ZC().bv_const(pn.first.c_str(), 32) == ZC().bv_val(pn.second, 32);
   }
   s.add(pinned);
+  sr.add(pinned);
   z3::expr ok_status = L.at("status") == ZC().bv_val(running, 16);
   // the spec's status symbols: its trap-exception (a zero divide) is a guest
   // op's trap; any other halt (divs-overflow, ...) is outside the spec: those
@@ -454,20 +494,21 @@ int main(int argc, char **argv) {
     if (sy.first == running || sy.first == trap_id) continue;
     s.push();
     s.add(L.at("status") == ZC().bv_val(sy.first, 16));
-    if (s.check() == z3::sat) excluded += (excluded.empty() ? "" : ",") + sy.second;
+    if (check(false) == z3::sat) excluded += (excluded.empty() ? "" : ",") + sy.second;
     s.pop();
   }
   const bool no_abs = getenv("PROVE_NO_ABSTRACT") != nullptr;
   AbsMemo amemo;
   auto AB = [&](const z3::expr &e) { return no_abs ? e : abs_mul(e, amemo); };
   s.add(AB(ok_status || trap_status));
+  sr.add(ok_status || trap_status);
   {
     s.push();
     s.add(AB(S.trap != trap_status));
-    z3::check_result tr = s.check();
+    z3::check_result tr = check(verbose);
     if (tr == z3::unknown) finish(4, "trap");
     if (tr == z3::sat) {
-      if (verbose) {
+      if (verbose && has_model) {
         z3::model md = s.get_model();
         std::cerr << "trap " << md.eval(S.trap, true) << " status " << md.eval(L.at("status"), true) << " (running " << running << ")\n";
         for (int i = 0; i < 16; i++) std::cerr << "  " << rn[i] << " = " << md.eval(ZC().bv_const(rn[i], 32), true) << "\n";
@@ -477,6 +518,12 @@ int main(int argc, char **argv) {
     s.pop();
   }
   s.add(AB(ok_status));
+  sr.add(ok_status);
+  {
+    z3::params p(ZC());
+    p.set("timeout", timeout_ms);
+    sr.set(p);
+  }
   std::vector<std::pair<std::string, z3::expr>> goals;
   for (int i = 0; i < 16; i++) goals.push_back({rn[i], lo32(L.at(rn[i])) != usym::conv(S.R[G_D + i], usym::U32).e});
   goals.push_back({"pc", lo32(L.at("pc")) != usym::conv(S.gnpc, usym::U32).e});
@@ -493,23 +540,36 @@ int main(int argc, char **argv) {
   std::string bad, unk;
   for (auto &g : goals) {
     s.push();
+    sr.push();
     s.add(AB(g.second));
-    z3::check_result r = s.check();
+    sr.add(g.second);
+    if (const char *dd = getenv("PROVE_DUMP")) {
+      // one SMT-LIB file per goal, for running other solvers on the same query
+      std::ofstream(std::string(dd) + "/" + g.first + ".smt2") << "(set-logic QF_AUFBV)\n" << s.to_smt2();
+    }
+    z3::check_result r = check(true);
+    z3::solver *msol = &s;  // the solver whose model shows the counterexample
     if (r == z3::sat && !abstracted.empty()) {
-      // a counterexample under the abstraction: real only if the original
-      // terms agree with it
-      z3::model md0 = s.get_model();
+      // a counterexample under the abstraction is real only if the original
+      // terms agree with it. If they do not (or z3 found no model), decide the
+      // goal again bit-level, without the abstraction
       z3::expr orig = g.second && ok_status && ccr.extract(7, 5) == ZC().bv_val(0, 3) && pinned;
-      if (!md0.eval(orig, true).is_true()) {
-        if (verbose) std::cerr << "spurious under abstraction: " << g.first << "\n";
-        r = z3::unknown;
+      if (!(has_model && s.get_model().eval(orig, true).is_true())) {
+        if (verbose) std::cerr << (has_model ? "spurious under abstraction: " : "no model under abstraction: ") << g.first
+                               << (use_bzla ? "; deciding it bit-level\n" : "\n");
+        r = use_bzla ? bzla_check(sr.to_smt2(), timeout_ms) : z3::unknown;
+        if (r == z3::sat) {
+          msol = &sr;
+          has_model = sr.check() == z3::sat;
+        }
       }
     }
     if (r == z3::sat) {
-      z3::model md = s.get_model();
       if (!bad.empty()) bad += ",";
       bad += g.first;
-      if (verbose) {
+      if (verbose && !has_model) std::cerr << "counterexample for " << g.first << " (z3 found no model in time)\n";
+      if (verbose && has_model) {
+        z3::model md = msol->get_model();
         std::cerr << "counterexample for " << g.first << ":\n";
         for (int i = 0; i < 16; i++) std::cerr << "  " << rn[i] << " = " << md.eval(ZC().bv_const(rn[i], 32), true) << "\n";
         std::cerr << "  ccr = " << md.eval(ccr, true) << "\n";
@@ -526,6 +586,7 @@ int main(int argc, char **argv) {
       unk += (unk.empty() ? "" : ",") + g.first;
     }
     s.pop();
+    sr.pop();
   }
   std::string absn;
   for (auto &a : abstracted) absn += (absn.empty() ? "" : ",") + a;

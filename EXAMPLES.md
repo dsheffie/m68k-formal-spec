@@ -4,8 +4,8 @@ The 68k core does not run 68k instructions directly. Its front end decodes
 each instruction and expands it into a short **flow**: a sequence of
 micro-ops from the core's own instruction set (uisa). Most instructions get
 their flow from a table (the PLA). `pla/prove_pla` takes one 68k instruction
-and asks z3 whether its flow does exactly what Boyer and Yu's MC68020
-specification says. The question covers every possible value of the 16
+and asks an SMT solver (Bitwuzla, with the terms built in z3) whether its
+flow does exactly what Boyer and Yu's MC68020 specification says. The question covers every possible value of the 16
 registers, the condition codes and memory, not a sample of inputs.
 
 A proof compares the whole visible result:
@@ -72,7 +72,7 @@ addi   a7, a7, 4        ; SP <- SP + 4
 This order is right for every other An, but for A7 the `+ 4` runs after the
 load and lands on top of the loaded value.
 
-**The counterexample.** z3 can pick any inputs, or we can pin them with
+**The counterexample.** The solver can pick any inputs, or we can pin them with
 `-p` to get a readable one:
 
 ```
@@ -249,16 +249,17 @@ $ prove_pla muls.smt2 c3d8
 PROVED abstracted: mul16s,mul32s
 ```
 
-z3 is poor at showing that two different multiplier circuits compute the
-same product. Yu's specification multiplies the magnitudes and fixes the
-sign afterwards; the flow does one two's-complement multiply at another
-width. Without the abstraction, z3 did not finish this instruction in an
-hour.
+SMT solvers are poor at showing that two different multiplier circuits
+compute the same product. Yu's specification multiplies the magnitudes and
+fixes the sign afterwards; the flow does one two's-complement multiply at
+another width. Without the abstraction, z3 did not finish this instruction
+in an hour, and Bitwuzla takes about a minute; with it, both take a
+fraction of a second.
 
 The abstraction gives both sides the same unnamed function `mul16s(a, b)`
 for "the 32-bit product of two 16-bit signed numbers". Before replacing a
 multiply, the prover proves that each operand really is a sign-extended
-16-bit value. Then z3 only has to show that both sides apply the same
+16-bit value. Then the solver only has to show that both sides apply the same
 function to the same operands.
 
 **What it checks:**
