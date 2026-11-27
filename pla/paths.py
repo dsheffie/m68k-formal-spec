@@ -42,6 +42,14 @@ def index_word_offsets(op):
             pre = 2 if ((op >> 6) & 3) == 2 else 1      # ORI..CMPI #imm
         elif ((op >> 8) & 0xf) == 8:
             pre = 1                                     # static BTST/BCHG/BCLR/BSET
+        elif (op & 0x0100) == 0 and ((op >> 9) & 7) == 7:
+            pre = 1                                     # MOVES, CAS.L: the extension word first
+    elif (op & 0xfb80) == 0x4880:
+        pre = 1                                         # MOVEM: the register mask first
+    elif (op & 0xff80) == 0x4c00:
+        pre = 1                                         # MULx.L / DIVx.L: the extension word first
+    elif (op & 0xf8c0) == 0xe8c0:
+        pre = 1                                         # bit field: the extension word first
     m, r = (op >> 3) & 7, op & 7
     if m == 6 or (m == 7 and r == 3):
         offs.append(2 + 2 * pre)

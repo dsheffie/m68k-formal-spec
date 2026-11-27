@@ -3,7 +3,7 @@
 parallel; results appended to OUT.jsonl (resumable: done instructions are
 skipped).
 
-  run_pla.py IN.json OUT.jsonl [-j N] [--timeout S]
+  run_pla.py IN.json OUT.jsonl [-j N] [--timeout S] [--flags=-L]
 """
 import argparse, json, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def one(words, timeout):
+def one(words, timeout, flags):
     hexw = ["%04x" % w for w in words]
     with tempfile.NamedTemporaryFile("w", suffix=".smt2", delete=False) as f:
         path = f.name
@@ -22,7 +22,7 @@ def one(words, timeout):
             return {"w": hexw, "r": "LIFTERR", "why": last[:200]}
         open(path, "w").write(r.stdout)
         try:
-            p = subprocess.run([os.path.join(HERE, "prove_pla"), path] + hexw, capture_output=True, text=True,
+            p = subprocess.run([os.path.join(HERE, "prove_pla")] + flags + [path] + hexw, capture_output=True, text=True,
                                timeout=timeout, env=dict(os.environ, PROVE_TIMEOUT_MS="30000"))
         except subprocess.TimeoutExpired:
             return {"w": hexw, "r": "TIMEOUT", "why": "wall %ds" % timeout}
@@ -39,6 +39,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("-j", type=int, default=8)
     ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--flags", default="", help="prove_pla flags: -L, -Lfold or -Lmis")
     a = ap.parse_args()
     insns = json.load(open(a.inp))["insns"]
     done = set()
@@ -53,7 +54,7 @@ def main():
             todo.append(w)
     print("%d to prove (%d done)" % (len(todo), len(done)), flush=True)
     with open(a.out, "a") as out, ThreadPoolExecutor(a.j) as ex:
-        futs = [ex.submit(one, w, a.timeout) for w in todo]
+        futs = [ex.submit(one, w, a.timeout, a.flags.split()) for w in todo]
         for k, f in enumerate(as_completed(futs)):
             out.write(json.dumps(f.result()) + "\n")
             out.flush()

@@ -73,6 +73,27 @@ The user state is SR = 0 (user, interrupt level 0), the pc is the lift's
 `CODE` (0x00F01000), and each query has a 60 s limit (`PROVE_TIMEOUT_MS`;
 `run_pla.py` passes 30 s).
 
+## Lowered flows and millicode
+
+By default the PLA rows are proved as the table holds them. `-L` proves the
+flows the front end actually issues (`fe68k_scope.hh` in the m68k checkout:
+`lower`, the MOVEM sequencer, `chunk_flow`); `-Lfold` adds `fold_bwb`
+(base-update folding), `-Lmis` adds `split_mis` (misaligned accesses in byte
+pieces). Pass `--flags=-L` (with the `=`) to `run_pla.py`.
+
+Millicode opwords (and, with `-L`, MOVEM) are proved by running the routine
+symbolically from its entry: x1 holds the opword, x2 / x3 the 8 bytes after it
+(the given words, then the memory the spec reads), x4 the brief-format
+fall-through, gpc the instruction's pc. Branches fork, paths merge at the same
+micro-pc. Every exit is compared with the spec, and so is the exception path
+(zero divide: vector 5, TRAPV: vector 7). `brk` paths, where the core stops,
+are excluded and noted. An opword with no routine is `UNHANDLED no millicode
+routine`.
+
+DIVx.L with a 64-bit dividend (the bit-serial `divl` routine) times out:
+equating a shift-and-subtract loop with one division is a divider-equivalence
+proof that needs a loop invariant this tool does not have.
+
 ## Results
 
 `prove_pla LIFT.smt2 HEX...` prints one of:
@@ -98,11 +119,14 @@ Sets of instructions:
 - `gen_a7.py OUT.json [N]`: every PLA opword where A7 can be both an operand
   and moved by the instruction (A7 in an EA, A7 as an index, LINK / UNLK / PEA
   / JSR / BSR / RTS).
-- `run_pla.py IN.json OUT.jsonl [-j N]`: proves a set in parallel, resumably.
+- `gen_mc.py OUT.json [N]`: every millicode opword, MULx.L / DIVx.L and the
+  CCR immediates with extension words built from valid fields.
+- `run_pla.py IN.json OUT.jsonl [-j N] [--flags=-L]`: proves a set in
+  parallel, resumably.
 
 The generators find the uisa checkout and the front end's opword map through
 `UISA_DIR` and `PLA_FMAP` (`paths.py`; the defaults are the sibling checkouts
-`../../uisa` and `../../m68k`). The Makefile takes `UISA`, `Z3` and `BZLA` (the z3 and Bitwuzla install
+`../../uisa` and `../../m68k`). The Makefile takes `UISA`, `M68K` (its `uisa.h` must match uisa's), `Z3` and `BZLA` (the z3 and Bitwuzla install
 prefixes; both default to `/opt/homebrew`).
 
 See [../EXAMPLES.md](../EXAMPLES.md) for worked examples.
