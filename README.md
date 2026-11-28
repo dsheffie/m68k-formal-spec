@@ -8,6 +8,9 @@ For how the 1992 model worked, why this project uses SMT instead, and how
 the same semantics carry over to a different modelling approach, see
 [BACKGROUND.md](BACKGROUND.md).
 
+Never read Lisp? [LISP_PRIMER.md](LISP_PRIMER.md) covers the small subset the
+specification uses, with ADD.L traced from decode to flags.
+
 ## How it works
 
 `lift/nqthm.py` reads the event file and runs the definitions directly in Python.
