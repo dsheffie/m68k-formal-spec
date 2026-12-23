@@ -139,6 +139,13 @@ struct Exec : SymSem {
   }
 };
 
+// ld.32.f: MOVE.L's flags, of the value loaded
+static void load_flags(const Sym &v, Sym &N, Sym &Z, Sym &V, Sym &C) {
+  N = Sym(v.e.extract(31, 31), usym::B);
+  Z = Sym(z3::ite(v.e == 0, ZC().bv_val(1, 1), ZC().bv_val(0, 1)), usym::B);
+  V = C = usym::conv(Sym(0u), usym::B);
+}
+
 // the model's full-format EA (Machine::full_ea), over symbolic registers and memory
 static Sym index_reg(Exec &S, uint32_t w) {
   Sym x = S.R[G_D + ((w & 0x8000) ? 8 : 0) + ((w >> 12) & 7)];
@@ -442,6 +449,7 @@ class McRun {
         Sym v = load(s, addr, n);
         if (o.load_signed) v = usym::conv(usym::SX(v, Sym((unsigned)(8 * n))), usym::U32);
         set_reg(s, d.rd, v);
+        if (o.writes_nzvc) load_flags(v, s.N, s.Z, s.V, s.Cf);
       } else if (d.op == UISA_GPUSHR) {
         Sym base = usym::conv(a, usym::U32) - 4u;
         store(s, base.e, 4, s.R[48] + immv);
@@ -675,6 +683,7 @@ int main(int argc, char **argv) {
       Sym v = S.load(addr, o.mem_bytes);
       if (o.load_signed) v = usym::conv(usym::SX(v, Sym((unsigned)(8 * o.mem_bytes))), usym::U32);
       S.R[rd] = v;
+      if (o.writes_nzvc) load_flags(v, S.N, S.Z, S.V, S.C);
     } else if (o.is_store) {
       if (op == UISA_GPUSHR) {
         Sym ra((uint32_t)(CODE + imm + m.full_extra));
