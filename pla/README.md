@@ -126,7 +126,9 @@ Sets of instructions:
 
 The generators find the uisa checkout and the front end's opword map through
 `UISA_DIR` and `PLA_FMAP` (`paths.py`; the defaults are the sibling checkouts
-`../../uisa` and `../../m68k`). The Makefile takes `UISA`, `M68K` (its `uisa.h` must match uisa's), `Z3` and `BZLA` (the z3 and Bitwuzla install
-prefixes; both default to `/opt/homebrew`).
+`../../uisa` and `../../m68k`). The Makefile takes `UISA` and `M68K` (its `uisa.h` must match uisa's). It builds
+z3 and Bitwuzla itself, at the versions pinned in `../solvers/CMakeLists.txt`
+(needs CMake, meson, ninja, a C++20 compiler, GMP and MPFR); installed ones are
+not used.
 
 See [../EXAMPLES.md](../EXAMPLES.md) for worked examples.

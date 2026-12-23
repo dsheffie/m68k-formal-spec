@@ -74,8 +74,9 @@ and FPU, and illegal modes. It has no exceptions, interrupts, MMU or caches.
 
 About 6,000 random instructions lifted and checked against the spec run
 concretely, with no disagreements; z3 reads the printed SMT-LIB as the
-evaluator does. `make check` reruns a sample. Needs Python 3 and the `z3`
-binary on PATH.
+evaluator does. `make check` reruns a sample. Needs Python 3, CMake and a C++20
+compiler: the first run downloads and builds z3 at a pinned version
+(`solvers/CMakeLists.txt`); an installed z3 is not used.
 
 ## Proving the 68k core's flows
 
