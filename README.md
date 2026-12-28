@@ -89,3 +89,7 @@ what a passing proof looks like, with and without the multiply abstracted.
 This is Robert S. Boyer and Yuan Yu's work in another notation.  Their MC68020
 specification, and Boyer and J Strother Moore's Nqthm that it is written in, did the
 hard part.  Thank you also to Leonardo de Moura, Nikolaj Bjørner and the Z3 developers.
+
+## License
+BSD 3-Clause (`LICENSE`), except `nqthm/mc20-1.events` and `nqthm/mc20-2.events`:
+those are by Yuan Yu, who placed them in the public domain.
