@@ -84,3 +84,8 @@ compiler: the first run downloads and builds z3 at a pinned version
 instruction at a time (`pla/README.md`). [EXAMPLES.md](EXAMPLES.md) walks
 through two bugs the proofs found (UNLK A7, and JSR through A7) and shows
 what a passing proof looks like, with and without the multiply abstracted.
+
+## Acknowledgments
+This is Robert S. Boyer and Yuan Yu's work in another notation.  Their MC68020
+specification, and Boyer and J Strother Moore's Nqthm that it is written in, did the
+hard part.  Thank you also to Leonardo de Moura, Nikolaj Bjørner and the Z3 developers.
