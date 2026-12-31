@@ -139,9 +139,9 @@ struct Exec : SymSem {
   }
 };
 
-// ld.32.f: MOVE.L's flags, of the value loaded
-static void load_flags(const Sym &v, Sym &N, Sym &Z, Sym &V, Sym &C) {
-  N = Sym(v.e.extract(31, 31), usym::B);
+// ld.N.f / st.N.f: MOVE's flags, of the value loaded or stored
+static void load_flags(const Sym &v, int n, Sym &N, Sym &Z, Sym &V, Sym &C) {
+  N = Sym(v.e.extract(8 * n - 1, 8 * n - 1), usym::B);
   Z = Sym(z3::ite(v.e == 0, ZC().bv_val(1, 1), ZC().bv_val(0, 1)), usym::B);
   V = C = usym::conv(Sym(0u), usym::B);
 }
@@ -448,8 +448,8 @@ class McRun {
       } else if (o.is_load) {
         Sym v = load(s, addr, n);
         if (o.load_signed) v = usym::conv(usym::SX(v, Sym((unsigned)(8 * n))), usym::U32);
-        set_reg(s, d.rd, v);
-        if (o.writes_nzvc) load_flags(v, s.N, s.Z, s.V, s.Cf);
+        set_reg(s, d.rd, o.reads_rd ? usym::conv((s.R[d.rd] & (uint32_t)(0xffffffffu << (8 * n))) | v, usym::U32) : v);
+        if (o.writes_nzvc) load_flags(v, n, s.N, s.Z, s.V, s.Cf);
       } else if (d.op == UISA_GPUSHR) {
         Sym base = usym::conv(a, usym::U32) - 4u;
         store(s, base.e, 4, s.R[48] + immv);
@@ -462,6 +462,7 @@ class McRun {
         set_reg(s, d.rd, Sym(addr, usym::U32));
       } else {
         store(s, addr, n, s.R[d.rd]);
+        if (o.writes_nzvc) load_flags(n == 4 ? usym::conv(s.R[d.rd], usym::U32) : usym::conv(s.R[d.rd], usym::U32) & ((1u << (8 * n)) - 1), n, s.N, s.Z, s.V, s.Cf);
       }
     } else if (o.gform != GF_NONE) {
       SymGop g;
@@ -669,7 +670,7 @@ int main(int argc, char **argv) {
   // one uop, its immediate resolved: the flow table's (the model's imm) or
   // the front end's lowered uops (bwb: a folded base update, rs1 += binc
   // after the access)
-  auto exec1 = [&](uint16_t op, uint8_t rd, uint8_t rs1, uint8_t rs2, uint32_t imm, bool bwb, int16_t binc) {
+  auto exec1 = [&](uint16_t op, uint8_t rd, uint8_t rs1, uint8_t rs2, uint32_t imm, bool bwb, int16_t binc, uint8_t ix = 0) {
     const opinfo &o = OPS[op];
     Sym immv(imm);
     Sym a = S.R[rs1];
@@ -679,11 +680,15 @@ int main(int argc, char **argv) {
     if (o.unit == UNIT_FPU) finish(3, std::string("FP op ") + o.mnem);
     if (o.is_load && o.is_store) finish(3, std::string("op ") + o.mnem);
     if (o.is_load) {
+      if (ix) {   // (a load indexed by rs2: fold_idx)
+        Sym x = (ix & 4) ? S.R[rs2] : usym::conv(usym::SX(S.R[rs2], Sym(16u)), usym::U32);
+        a = usym::conv(a + (x << Sym((uint32_t)(ix & 3))), usym::U32);
+      }
       z3::expr addr = usym::conv(a + immv, usym::U32).e;
       Sym v = S.load(addr, o.mem_bytes);
       if (o.load_signed) v = usym::conv(usym::SX(v, Sym((unsigned)(8 * o.mem_bytes))), usym::U32);
-      S.R[rd] = v;
-      if (o.writes_nzvc) load_flags(v, S.N, S.Z, S.V, S.C);
+      S.R[rd] = o.reads_rd ? usym::conv((S.R[rd] & (uint32_t)(0xffffffffu << (8 * o.mem_bytes))) | v, usym::U32) : v;
+      if (o.writes_nzvc) load_flags(v, o.mem_bytes, S.N, S.Z, S.V, S.C);
     } else if (o.is_store) {
       if (op == UISA_GPUSHR) {
         Sym ra((uint32_t)(CODE + imm + m.full_extra));
@@ -697,6 +702,11 @@ int main(int argc, char **argv) {
         S.R[rd] = usym::conv(a + immv, usym::U32);
       } else {
         S.store(usym::conv(a + immv, usym::U32).e, o.mem_bytes, S.R[rd]);
+        if (o.writes_nzvc) {   // st.N.f
+          Sym v = usym::conv(S.R[rd], usym::U32);
+          if (o.mem_bytes < 4) v = v & ((1u << (8 * o.mem_bytes)) - 1);
+          load_flags(v, o.mem_bytes, S.N, S.Z, S.V, S.C);
+        }
       }
     } else if (o.gform != GF_NONE) {
       SymGop g;
@@ -723,7 +733,7 @@ int main(int argc, char **argv) {
       if (o.writes_rd) S.R[rd] = usym::conv(S.r, usym::U32);
     }
     if (!S.unhandled.empty()) finish(3, S.unhandled + " in " + o.mnem);
-    if (bwb) S.R[rs1] = usym::conv(a + Sym((uint32_t)(int32_t)binc), usym::U32);
+    if (bwb) S.R[(OPS[op].is_load && rs2 && !ix) ? rs2 : rs1] = usym::conv(a + Sym((uint32_t)(int32_t)binc), usym::U32);
     S.R[0] = Sym(0u);
   };
   std::string mc_note;
@@ -817,14 +827,17 @@ int main(int argc, char **argv) {
     fe68k::lowered Lw = (f.kind == K_SEQUENCER) ? fe68k::lower_movem(sw, iw.data())
                                                 : fe68k::lower(us.data(), imms.data(), f.len, CODE, iw.data());
     if (!Lw.why.empty() || !Lw.chunk_why.empty()) finish(3, "lowering: " + Lw.why + Lw.chunk_why);
-    if (lfold) fe68k::fold_bwb(Lw);
+    if (lfold) {
+      fe68k::fold_idx(Lw);
+      fe68k::fold_bwb(Lw);
+    }
     if (lmis) {
       const std::string w = fe68k::split_mis(Lw);
       if (!w.empty()) finish(3, "split_mis: " + w);
     }
     if (verbose)
       for (auto &u : Lw.u)
-        fprintf(stderr, "  %s r%d,r%d,r%d,%08x%s\n", OPS[u.op].mnem, u.rd, u.rs1, u.rs2, u.imm, u.bwb ? " bwb" : "");
+        fprintf(stderr, "  %s r%d,r%d,r%d,%08x%s\n", OPS[u.op].mnem, u.rd, u.rs1, u.rs2, u.imm, u.ix ? " idx" : u.bwb ? " bwb" : "");
     // a lowered branch's target is the 68k pc + imm (or gjr's rs1 + imm)
     const uint32_t fall = CODE + f.ilen + ml.full_extra;
     S.gnpc = Sym(fall);
@@ -832,8 +845,10 @@ int main(int argc, char **argv) {
     S.pc = Sym(CODE);
     bool via_gjr = false;
     for (auto &u : Lw.u) {
-      exec1(u.op, u.rd, u.rs1, u.rs2, u.imm, u.bwb, u.binc);
-      via_gjr = (u.op == UISA_GJR);
+      // (a lowered gpushr's immediate is the address itself, not relative to
+      // the instruction; gdb.<c>, like gjr, sets the guest's next pc)
+      exec1(u.op, u.rd, u.rs1, u.rs2, u.op == UISA_GPUSHR ? u.imm - CODE - (uint32_t)m.full_extra : u.imm, u.bwb, u.binc, u.ix);
+      via_gjr = u.op == UISA_GJR || (u.op >= UISA_GDB_T && u.op <= UISA_GDB_LE);
     }
     if (!via_gjr) S.gnpc = usym::conv(S.npc, usym::U32);
   } else
