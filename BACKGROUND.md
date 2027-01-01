@@ -136,7 +136,7 @@ definitions, not a new specification.
 - Y. Yu, *Automated Proofs of Object Code for a Widely Used Microprocessor*,
   PhD thesis, UT Austin, 1992 (TR-93-09).
   <https://www.cs.utexas.edu/ftp/techreports/tr93-09.pdf>
-- R. S. Boyer and Y. Yu, *Automated proofs of object code for a widely used
-  microprocessor*, JACM 43(1):166–192, 1996.
+- R. S. Boyer and Y. Yu, [*Automated proofs of object code for a widely used
+  microprocessor*](https://doi.org/10.1145/227595.227603), JACM 43(1):166–192, 1996.
 - The Nqthm-1992 examples, `examples/yu/`.
   <https://www.cs.utexas.edu/~boyer/nqthm-1992-examples.html>

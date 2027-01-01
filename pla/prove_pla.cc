@@ -188,6 +188,13 @@ static z3::expr ext_to(const z3::expr &p, unsigned w, bool sgn) {
   return w == pw ? p : (sgn ? z3::sext(p, w - pw) : z3::zext(p, w - pw));
 }
 
+// the low k bits of a k x k product (a bvmul k bits wide)
+static z3::expr mul_lo(const z3::expr &x, const z3::expr &y, unsigned k) {
+  z3::func_decl f = ZC().function(("mul" + std::to_string(k) + "lo").c_str(), ZC().bv_sort(k), ZC().bv_sort(k), ZC().bv_sort(k));
+  abstracted.insert("mul" + std::to_string(k) + "lo");
+  return z3::ite(z3::ule(x, y), f(x, y), f(y, x));
+}
+
 static z3::expr abs_op(const z3::expr &e, const z3::expr_vector &args) {
   Z3_decl_kind dk = e.decl().decl_kind();
   switch (dk) {
@@ -195,7 +202,9 @@ static z3::expr abs_op(const z3::expr &e, const z3::expr_vector &args) {
   case Z3_OP_BUDIV_I: case Z3_OP_BSDIV_I: case Z3_OP_BUREM_I: case Z3_OP_BSREM_I: break;
   default: return e;
   }
-  if (args.size() != 2 || args[0].simplify().is_numeral() || args[1].simplify().is_numeral()) return e;
+  static const bool absconst = getenv("PROVE_ABSCONST") != nullptr;   // a product by a constant too (MULx.L #imm)
+  const int ncst = args.size() != 2 ? 2 : args[0].simplify().is_numeral() + args[1].simplify().is_numeral();
+  if (ncst > (absconst ? 1 : 0)) return e;
   // the lift writes a shift as a multiply by 2^n (a bvshl of 1): that is a
   // shift on the other side, so it stays bit-level
   auto pow2 = [](z3::expr a) {
@@ -211,13 +220,14 @@ static z3::expr abs_op(const z3::expr &e, const z3::expr_vector &args) {
       for (bool sgn : {false, true}) {
         if (!is_ext(args[0], k, sgn) || !is_ext(args[1], k, sgn)) continue;
         std::string nm = std::string("mul") + std::to_string(k) + (sgn ? "s" : "u");
-        z3::func_decl f = ZC().function(nm.c_str(), ZC().bv_sort(k), ZC().bv_sort(k), ZC().bv_sort(2 * k));
+        // the product's low half is the same function for both signs
+        z3::func_decl f = ZC().function((nm + "h").c_str(), ZC().bv_sort(k), ZC().bv_sort(k), ZC().bv_sort(k));
         z3::expr x = args[0].extract(k - 1, 0), y = args[1].extract(k - 1, 0);
         abstracted.insert(nm);
-        return ext_to(z3::ite(z3::ule(x, y), f(x, y), f(y, x)), w, sgn);
+        return ext_to(z3::concat(z3::ite(z3::ule(x, y), f(x, y), f(y, x)), mul_lo(x, y, k)), w, sgn);
       }
     }
-    return e;
+    return w == 32 ? mul_lo(args[0], args[1], 32) : e;
   }
   bool quot = dk == Z3_OP_BUDIV || dk == Z3_OP_BSDIV || dk == Z3_OP_BUDIV_I || dk == Z3_OP_BSDIV_I;
   bool rem = dk == Z3_OP_BUREM || dk == Z3_OP_BSREM || dk == Z3_OP_BUREM_I || dk == Z3_OP_BSREM_I;

@@ -14,6 +14,6 @@ Both files are placed in the public domain by their author (see each file's
 header, "Copyright (C) 1994 by Yuan Yu ... placed in the public domain").
 
 Further reading:
-- R. S. Boyer and Y. Yu, *Automated proofs of object code for a widely used
-  microprocessor*, JACM 43(1), 1996.
+- R. S. Boyer and Y. Yu, [*Automated proofs of object code for a widely used
+  microprocessor*](https://doi.org/10.1145/227595.227603), JACM 43(1), 1996.
 - Y. Yu, PhD thesis, UT Austin, 1992 (TR-93-09).

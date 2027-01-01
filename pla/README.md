@@ -55,7 +55,8 @@ multiplier is not where a flow goes wrong, so the proofs abstract it:
   the unmodified definitions run concretely (MULU/MULS/DIVU/DIVS.W only).
 - **Both sides** (`prove_pla.cc`, `abs_op`): a multiply of two k-bit
   sign- (or zero-) extended operands (k = 16, 32) becomes an uninterpreted
-  `mulk{s,u}`, commutative by argument order; a 32-bit dividend by a 16- or
+  `mulk{s,u}`, commutative by argument order, its low half one function for both
+  signs (`PROVE_ABSCONST=1` takes a constant operand too: MULx.L #imm); a 32-bit dividend by a 16- or
   32-bit divisor becomes `div32_k{s,u}` / `rem32_k{s,u}`, with SMT-LIB's zero
   divisor result written out. Each operand's extension is first proved as a
   lemma, so the replacement is exact; multiplies and divides by a constant are
